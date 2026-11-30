@@ -1,6 +1,9 @@
+import random
+import time
+
 from tracker import db
-from tracker.exceptions import NotificationException
-from tracker.notifier import format_alert
+from tracker.exceptions import NotificationException, TrackerException
+from tracker.notifier import format_alert, get_notifier
 from tracker.scraper import get_price
 
 
@@ -65,3 +68,29 @@ def check_product(conn,product,notifier,get_price_function=get_price):
             continue
 
         db.set_last_notified(conn,watcher["user_id"],product["id"],info.price)
+
+def run_check(conn,get_price_function=get_price,notifier=None,wait_between=(3,8)):
+    if notifier is None:
+        notifier = get_notifier()
+
+    products = db.products_to_check(conn)
+    print(f"Checking {len(products)} products")
+
+    failed = 0
+    for i in range(len(products)):
+        product = products[i]
+        try:
+            check_product(conn,product,notifier,get_price_function)
+        except TrackerException as e:
+            failed += 1
+            print(f"[{product['id']}] skipped: {e}")
+        except Exception as e:
+            failed += 1
+            print(f"[{product['id']}] unexpected error: {type(e).__name__}: {e}")
+
+        is_last = i == len(products)-1
+        if wait_between is not None and not is_last:
+            time.sleep(random.uniform(wait_between[0],wait_between[1]))
+
+    print(f"Done. {len(products) - failed} checked, {failed} failed.")
+    return failed

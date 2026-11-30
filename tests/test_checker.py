@@ -1,8 +1,10 @@
 from tracker import db
-from tracker.checker import should_notify, check_product
+from tracker.checker import should_notify, check_product, run_check
 from tracker.exceptions import NotificationException
+from tracker.scraper import PriceInfo
 
 URL = "https://www.emag.ro/test/pd/xyz/"
+OTHER_URL = "https://www.emag.ro/other/pd/abc/"
 
 def test_price_drop_alerts():
     assert should_notify(100,90,None,None) is True
@@ -105,3 +107,37 @@ def test_failed_email_does_not_stop_other_alerts(conn,fake_shop):
     check_prices(conn, product, fake_shop, notifier, [100, 90])
     assert len(notifier.sent) == 1
     assert notifier.sent[0][0] == "good@gmail.com"
+
+def test_run_check_every_product(conn,fake_shop,fake_notifier):
+    follow(conn,"a@gmail.com",URL)
+    follow(conn,"a@gmail.com",OTHER_URL)
+    fake_shop.prices[URL] = 100
+    fake_shop.prices[OTHER_URL] = 200
+
+    failed=run_check(conn,fake_shop.get_price,fake_notifier,wait_between=None)
+    assert failed==0
+    assert db.latest_price(conn,db.get_or_create_product(conn,URL)) == 100
+    assert db.latest_price(conn,db.get_or_create_product(conn,OTHER_URL)) == 200
+
+def test_one_broken_product_does_not_stop_others(conn,fake_shop,fake_notifier):
+    follow(conn, "a@gmail.com", URL)
+    follow(conn, "a@gmail.com", OTHER_URL)
+    fake_shop.broken_urls.append(URL)
+    fake_shop.prices[OTHER_URL] = 200
+
+    failed = run_check(conn, fake_shop.get_price, fake_notifier, wait_between=None)
+    assert failed==1
+    assert db.latest_price(conn, db.get_or_create_product(conn, OTHER_URL)) == 200
+
+def test_unexpected_error_does_not_stop_others(conn,fake_shop,fake_notifier):
+    follow(conn, "a@gmail.com", URL)
+    follow(conn, "a@gmail.com", OTHER_URL)
+
+    def buggy_get_price(url):
+        if url == URL:
+            raise ValueError("bug in code")
+        return PriceInfo(name="Test product", price=100, priceCurrency="RON")
+
+    failed = run_check(conn, buggy_get_price, fake_notifier, wait_between=None)
+    assert failed==1
+    assert db.latest_price(conn, db.get_or_create_product(conn, OTHER_URL)) == 100
