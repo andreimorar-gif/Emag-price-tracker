@@ -59,6 +59,6 @@ class EmailNotifier:
 def get_notifier():
     sender = os.getenv("SES_SENDER")
     region = os.getenv("AWS_REGION")
-    if sender is None or region is None:
+    if not sender or not region:
         return ConsoleNotifier()
     return EmailNotifier(sender,region)
